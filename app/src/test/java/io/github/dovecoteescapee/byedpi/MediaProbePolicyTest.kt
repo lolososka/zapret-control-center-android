@@ -9,6 +9,20 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class MediaProbePolicyTest {
+    @Test fun streamRequiresPayloadNotHeadersOrChunkMetadata() {
+        fun check(text: String, minimum: Int) = MediaProbePolicy.readBodyAtLeast(text.byteInputStream(), minimum)
+        assertTrue(check("Content-Length: 4\r\n\r\nDATA", 4))
+        assertFalse(check("Content-Length: 3\r\n\r\nDATA", 4))
+        assertFalse(check("X-Large: " + "x".repeat(500) + "\r\n\r\nx", 4))
+        assertTrue(check("Transfer-Encoding: chunked\r\n\r\n2\r\nAB\r\n2\r\nCD\r\n0\r\n\r\n", 4))
+        assertFalse(check("Transfer-Encoding: chunked\r\n\r\n1;big=" + "x".repeat(300) + "\r\nA\r\n0\r\n\r\n", 4))
+        assertFalse(check("Transfer-Encoding: chunked\r\nContent-Length: 4\r\n\r\nDATA", 4))
+        assertFalse(check("Content-Length: 4\r\nContent-Length: 5\r\n\r\nDATA", 4))
+        assertFalse(check("Content-Encoding: gzip\r\n\r\nDATA", 4))
+        assertTrue(check("X: " + "x".repeat(600) + "\r\n\r\nDATA", 4))
+        assertFalse(check("X: " + "x".repeat(9000) + "\r\n\r\nDATA", 4))
+        assertFalse(check("Content-Length: 4\r\n\r\nDA", 4))
+    }
     @Test fun statusLineMustBeTerminatedAndBounded() {
         fun stream(text: String) = text.byteInputStream(Charsets.US_ASCII)
         assertEquals("HTTP/1.1 200 OK",
@@ -35,9 +49,23 @@ class MediaProbePolicyTest {
         val goal = MediaProbePolicy.Goal.Video
         val homepageOnly = StrategyProbeResult.fromEndpointResults(listOf("youtube-core" to 10L), null)
         assertFalse(homepageOnly.isEligible(goal.required, goal.requireUdp))
-        val media = StrategyProbeResult.fromEndpointResults(
+        val handshakeOnly = StrategyProbeResult.fromEndpointResults(
             listOf("youtube-core" to 10L, "youtube-media" to 20L), null)
+        assertFalse("A stream cut after 16 KB must not pass", handshakeOnly.isEligible(goal.required, goal.requireUdp))
+        val media = StrategyProbeResult.fromEndpointResults(
+            listOf("youtube-core" to 10L, "youtube-media" to 20L, "youtube-stream" to 300L), null)
         assertTrue(media.isEligible(goal.required, goal.requireUdp))
+    }
+    @Test fun streamProbeNeedsTheWholeBudget() {
+        val body = ByteArray(MediaProbePolicy.STREAM_PROBE_BYTES)
+        assertTrue(MediaProbePolicy.readAtLeast(body.inputStream(), MediaProbePolicy.STREAM_PROBE_BYTES))
+        // DPI that stalls after ~16 KB closes or times out before the budget.
+        assertFalse(MediaProbePolicy.readAtLeast(ByteArray(16 * 1024).inputStream(),
+            MediaProbePolicy.STREAM_PROBE_BYTES))
+        assertTrue(MediaProbePolicy.readAtLeast(ByteArray(0).inputStream(), 0))
+        val stream = MediaProbePolicy.targets.single { it.product == "youtube-stream" }
+        assertTrue(stream.minBytes >= 32 * 1024)
+        assertTrue(stream.deadlineMs > MediaProbePolicy.PROBE_DEADLINE_MS)
     }
     @Test fun voiceSelectionRequiresGatewayAndUdp() {
         val goal = MediaProbePolicy.Goal.Voice

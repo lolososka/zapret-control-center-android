@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Strategy cards are built in code; stable ids keep tests and accessibility tools working. -->
+    <item name="strategy_auto_card" type="id" />
+    <item name="strategy_layered_card" type="id" />
+    <item name="strategy_fakemix_card" type="id" />
+    <item name="strategy_oob_card" type="id" />
+    <item name="strategy_balanced_card" type="id" />
+    <item name="strategy_split_card" type="id" />
+    <item name="strategy_tls_card" type="id" />
+    <item name="strategy_messaging_card" type="id" />
+    <item name="strategy_games_card" type="id" />
+    <item name="strategy_strong_card" type="id" />
+</resources>

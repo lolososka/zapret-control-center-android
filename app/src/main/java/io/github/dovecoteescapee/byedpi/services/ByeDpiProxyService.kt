@@ -11,6 +11,7 @@ import io.github.dovecoteescapee.byedpi.R
 import io.github.dovecoteescapee.byedpi.core.ByeDpiProxy
 import io.github.dovecoteescapee.byedpi.core.ByeDpiProxyPreferences
 import io.github.dovecoteescapee.byedpi.core.ByeDpiProxyUIPreferences
+import io.github.dovecoteescapee.byedpi.core.ByeDpiProxyCmdPreferences
 import io.github.dovecoteescapee.byedpi.core.ConnectionDiagnostics
 import io.github.dovecoteescapee.byedpi.core.Socks5Health
 import io.github.dovecoteescapee.byedpi.data.*
@@ -220,9 +221,11 @@ class ByeDpiProxyService : LifecycleService() {
         }
 
 
-        if (preferences is ByeDpiProxyUIPreferences &&
-            !Socks5Health.awaitReady(preferences.ip, preferences.port)
-        ) {
+        val endpoint = when (preferences) {
+            is ByeDpiProxyUIPreferences -> preferences.ip to preferences.port
+            is ByeDpiProxyCmdPreferences -> preferences.listenIp?.let { ip -> preferences.listenPort?.let { ip to it } }
+        }
+        if (endpoint != null && !Socks5Health.awaitReady(endpoint.first, endpoint.second)) {
             throw IllegalStateException("Native SOCKS5 proxy did not become ready")
         }
 

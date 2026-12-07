@@ -1,20 +1,28 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <color name="zapret_mist">#0A0A0A</color>
-    <color name="zapret_porcelain">#141414</color>
+    <!-- Dark palette shared with Zapret Control Center 1.20 and the project site. -->
+    <color name="zapret_mist">#070707</color>
+    <color name="zapret_porcelain">#111111</color>
+    <color name="zapret_raised">#171717</color>
     <color name="zapret_ink">#F2F2F2</color>
-    <color name="zapret_muted">#A0A0A0</color>
-    <color name="zapret_line">#2A2A2A</color>
+    <color name="zapret_muted">#8A8A8A</color>
+    <color name="zapret_faint">#5C5C5C</color>
+    <color name="zapret_line">#1F1F1F</color>
+    <color name="zapret_line_strong">#2A2A2A</color>
+    <color name="zapret_ok">#35E0A1</color>
+    <color name="zapret_warn">#F0B441</color>
+    <color name="zapret_danger">#FF5F6D</color>
     <color name="zapret_violet">#F2F2F2</color>
     <color name="zapret_violet_dark">#D4D4D4</color>
     <color name="zapret_violet_soft">#FFFFFF</color>
     <color name="zapret_mark_violet">#F2F2F2</color>
-    <color name="zapret_mark_ink">#111111</color>
+    <color name="zapret_mark_ink">#0A0A0A</color>
     <color name="zapret_blue">#C4C4C4</color>
     <color name="zapret_rose">#989898</color>
-    <color name="zapret_instrument">#0A0A0A</color>
-    <color name="zapret_instrument_surface">#171717</color>
+    <color name="zapret_instrument">#070707</color>
+    <color name="zapret_instrument_surface">#111111</color>
     <color name="zapret_instrument_text">#F2F2F2</color>
-    <color name="zapret_instrument_muted">#A0A0A0</color>
-    <color name="dial_quiet">#303030</color>
+    <color name="zapret_instrument_muted">#8A8A8A</color>
+    <color name="dial_quiet">#262626</color>
+    <color name="dial_quiet_strong">#5C5C5C</color>
 </resources>

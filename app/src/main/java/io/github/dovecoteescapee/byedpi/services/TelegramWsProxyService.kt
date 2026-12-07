@@ -11,6 +11,10 @@ import android.content.pm.ServiceInfo
 import android.os.Build
 import android.os.IBinder
 import android.net.Uri
+import android.net.ConnectivityManager
+import android.net.Network
+import android.net.NetworkCapabilities
+import android.net.NetworkRequest
 import android.util.Log
 import androidx.core.app.NotificationCompat
 import androidx.core.content.ContextCompat
@@ -45,8 +49,11 @@ import kotlinx.coroutines.Job
 
 class TelegramWsProxyService : Service() {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
-    /** Native StartProxy/StopProxy are process-global and must never overlap. */
-    private val operationMutex = Mutex()
+    private var networkCallback: ConnectivityManager.NetworkCallback? = null
+    /** Last network reported by the callback; only touched on the callback thread. */
+    private var currentNetwork: Network? = null
+    @Volatile
+    private var reconnectJob: Job? = null
     @Volatile
     private var operationJob: Job? = null
     @Volatile
@@ -57,6 +64,13 @@ class TelegramWsProxyService : Service() {
     companion object {
         const val ACTION_START = "io.github.lolososka.zapretmobile.TG_WS_START"
         const val ACTION_STOP = "io.github.lolososka.zapretmobile.TG_WS_STOP"
+        const val ACTION_RECONNECT = "io.github.lolososka.zapretmobile.TG_WS_RECONNECT"
+        // Native StartProxy/StopProxy are process-global and must never overlap.
+        // Android can recreate a Service before its asynchronous teardown ends,
+        // so the lock and the owner of the native listener live in the companion.
+        private val operationMutex = Mutex()
+        @Volatile
+        private var nativeOwner: TelegramWsProxyService? = null
         private const val CHANNEL_ID = "telegram_ws_proxy"
         private const val NOTIFICATION_ID = 205
         private const val PREFS = "telegram_ws_proxy"
@@ -69,6 +83,13 @@ class TelegramWsProxyService : Service() {
         val starting: StateFlow<Boolean> = _starting
         private val _port = MutableStateFlow(DEFAULT_PORT)
         val port: StateFlow<Int> = _port
+        private val _reconnecting = MutableStateFlow(false)
+        val reconnecting: StateFlow<Boolean> = _reconnecting
+
+        fun reconnect(context: Context) {
+            if (!_running.value || _starting.value) return
+            context.startService(Intent(context, TelegramWsProxyService::class.java).setAction(ACTION_RECONNECT))
+        }
 
         fun start(context: android.content.Context) {
             if (_running.value || _starting.value) return
@@ -136,6 +157,37 @@ class TelegramWsProxyService : Service() {
     override fun onCreate() {
         super.onCreate()
         createChannel()
+        registerNetworkWatcher()
+    }
+
+    /**
+     * Pooled WebSockets stay bound to the network they were opened on. After a
+     * Wi-Fi <-> mobile switch they hang until the 120 s read timeout, which users
+     * see as "Telegram stopped connecting". Restart the listener once per switch.
+     *
+     * The app is excluded from its own VPN, so its default network is the
+     * physical one and toggling the DPI tunnel does not trigger a restart.
+     */
+    private fun registerNetworkWatcher() {
+        val manager = getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager ?: return
+        val callback = object : ConnectivityManager.NetworkCallback() {
+            override fun onAvailable(network: Network) {
+                val previous = currentNetwork
+                currentNetwork = network
+                // The first callback only reports the network we started on.
+                if (previous != null && previous != network) scheduleReconnect()
+            }
+        }
+        runCatching {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
+                manager.registerDefaultNetworkCallback(callback)
+            } else {
+                manager.registerNetworkCallback(NetworkRequest.Builder()
+                    .addCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
+                    .addCapability(NetworkCapabilities.NET_CAPABILITY_NOT_VPN).build(), callback)
+            }
+            networkCallback = callback
+        }.onFailure { Log.w("TelegramWsProxy", "Network watcher unavailable", it) }
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
@@ -143,6 +195,7 @@ class TelegramWsProxyService : Service() {
         when (intent?.action) {
             ACTION_START -> startProxy()
             ACTION_STOP -> stopProxy()
+            ACTION_RECONNECT -> scheduleReconnect()
             null -> startProxy()
         }
         return START_STICKY
@@ -172,12 +225,17 @@ class TelegramWsProxyService : Service() {
     }
 
     /** Runs under [operationMutex], so a stop can never race native startup. */
-    private suspend fun startProxyLocked() {
+    private suspend fun startProxyLocked(keepPort: Boolean = false) {
             val prefs = getSharedPreferences(PREFS, MODE_PRIVATE)
             var nativeStarted = false
             var selectedPort: Int? = null
             var lastResult = -3
             try {
+                // A previous Service instance may still own the Rust listener.
+                if (nativeOwner != null && nativeOwner !== this) {
+                    TelegramWsProxy.stop()
+                    nativeOwner = null
+                }
                 val secret = prefs.getString(SECRET, null).takeIf { isValidSecret(it) } ?: createSecret().also {
                     prefs.edit().putString(SECRET, it).apply()
                 }
@@ -189,7 +247,8 @@ class TelegramWsProxyService : Service() {
                 )
                 val storedPort = runCatching { prefs.getInt(PORT, DEFAULT_PORT) }
                     .getOrDefault(DEFAULT_PORT)
-                val attemptedPorts = TelegramProxyPortSelector.candidates(
+                val attemptedPorts = if (keepPort) listOf(TelegramProxyPortSelector.sanitize(storedPort))
+                else TelegramProxyPortSelector.candidates(
                     storedPort,
                     findAvailablePorts(7),
                 )
@@ -199,12 +258,14 @@ class TelegramWsProxyService : Service() {
                     lastResult = TelegramWsProxy.start("127.0.0.1", candidatePort, "", secret)
                     if (lastResult != 0) continue
                     nativeStarted = true
+                    nativeOwner = this
                     if (waitForPort(candidatePort)) {
                         selectedPort = candidatePort
                         break
                     }
                     runCatching { TelegramWsProxy.stop() }
                     nativeStarted = false
+                    nativeOwner = null
                 }
 
                 if (selectedPort != null) {
@@ -235,11 +296,34 @@ class TelegramWsProxyService : Service() {
                 if (selectedPort == null && nativeStarted) {
                     withContext(NonCancellable) {
                         runCatching { TelegramWsProxy.stop() }
+                        nativeOwner = null
                     }
                 }
                 if (selectedPort == null) _running.value = false
                 _starting.value = false
+                _reconnecting.value = false
             }
+    }
+
+    private fun scheduleReconnect() {
+        if (destroyed || stopQueued || !_running.value) return
+        reconnectJob?.cancel()
+        reconnectJob = scope.launch {
+            // Coalesce a Wi-Fi loss + mobile arrival into a single restart.
+            delay(1_200)
+            operationMutex.withLock {
+                if (destroyed || stopQueued || nativeOwner !== this@TelegramWsProxyService || !_running.value) return@withLock
+                _reconnecting.value = true
+                _starting.value = true
+                _running.value = false
+                updateNotification(getString(R.string.telegram_proxy_reconnecting))
+                withContext(NonCancellable) { TelegramWsProxy.stop() }
+                nativeOwner = null
+                // Keep the same secret AND port so Telegram's saved proxy remains
+                // usable. A port conflict is an error, not a silent new address.
+                if (!destroyed && !stopQueued) startProxyLocked(keepPort = true)
+            }
+        }
     }
 
     private suspend fun waitForPort(port: Int): Boolean {
@@ -273,6 +357,7 @@ class TelegramWsProxyService : Service() {
     private fun stopProxy() {
         if (stopQueued) return
         stopQueued = true
+        reconnectJob?.cancel()
         // Treat teardown as busy too. This prevents a rapid second tap from
         // enqueueing a new native StartProxy before StopProxy has completed.
         _starting.value = true
@@ -280,11 +365,15 @@ class TelegramWsProxyService : Service() {
             operationMutex.withLock {
                 try {
                     withContext(NonCancellable) {
-                        runCatching { TelegramWsProxy.stop() }
+                        if (nativeOwner === this@TelegramWsProxyService) {
+                            runCatching { TelegramWsProxy.stop() }
+                            nativeOwner = null
+                        }
                     }
                 } finally {
                     _running.value = false
                     _starting.value = false
+                    _reconnecting.value = false
                     stopQueued = false
                     @Suppress("DEPRECATION")
                     stopForeground(true)
@@ -338,6 +427,11 @@ class TelegramWsProxyService : Service() {
                             Intent(this@TelegramWsProxyService, TelegramWsProxyService::class.java)
                                 .setAction(ACTION_STOP),
                             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE))
+                    addAction(0, getString(R.string.telegram_reconnect),
+                        PendingIntent.getService(this@TelegramWsProxyService, 208,
+                            Intent(this@TelegramWsProxyService, TelegramWsProxyService::class.java)
+                                .setAction(ACTION_RECONNECT),
+                            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE))
                 }
             }
             .setOngoing(true)
@@ -353,16 +447,28 @@ class TelegramWsProxyService : Service() {
 
     override fun onDestroy() {
         destroyed = true
+        reconnectJob?.cancel()
+        networkCallback?.let { callback ->
+            runCatching {
+                (getSystemService(Context.CONNECTIVITY_SERVICE) as ConnectivityManager)
+                    .unregisterNetworkCallback(callback)
+            }
+        }
+        networkCallback = null
         operationJob?.cancel()
         _running.value = false
         _starting.value = false
+        _reconnecting.value = false
         // Keep cleanup outside the cancelled start job and serialize it with
         // any in-flight native call. Android may recreate the service after
         // process pressure, so leaving the global Rust state half-open here is
         // worse than a short asynchronous teardown.
         scope.launch(NonCancellable) {
             operationMutex.withLock {
-                runCatching { TelegramWsProxy.stop() }
+                if (nativeOwner === this@TelegramWsProxyService) {
+                    runCatching { TelegramWsProxy.stop() }
+                    nativeOwner = null
+                }
             }
             scope.cancel()
         }

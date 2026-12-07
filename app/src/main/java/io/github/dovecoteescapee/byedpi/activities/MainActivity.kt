@@ -41,6 +41,7 @@ import io.github.dovecoteescapee.byedpi.core.TProxyService
 import io.github.dovecoteescapee.byedpi.core.StrategyProbeProxyRunner
 import io.github.dovecoteescapee.byedpi.core.Socks5UdpProbe
 import io.github.dovecoteescapee.byedpi.core.ByeDpiProxyPreferences
+import io.github.dovecoteescapee.byedpi.core.ByeDpiProxyCmdPreferences
 import io.github.dovecoteescapee.byedpi.core.ByeDpiProxyUIPreferences
 import io.github.dovecoteescapee.byedpi.core.ConnectionDiagnostics
 import io.github.dovecoteescapee.byedpi.services.ServiceTransitionCoordinator
@@ -97,6 +98,7 @@ class MainActivity : AppCompatActivity() {
             "discord-gateway",
             "discord-media",
             "youtube-media",
+            "youtube-stream",
         )
     }
 
@@ -110,7 +112,11 @@ class MainActivity : AppCompatActivity() {
                         "split=${proxyPreferences.splitPosition}, " +
                         "tlsrec=${proxyPreferences.tlsRecordSplit}, " +
                         "udp=${proxyPreferences.desyncUdp}/${proxyPreferences.udpFakeCount}"
-                else -> "custom command line enabled (arguments omitted)"
+                is ByeDpiProxyCmdPreferences ->
+                    if (proxyPreferences.listenPort != null)
+                        "listen=${proxyPreferences.listenIp}:${proxyPreferences.listenPort}, " +
+                            "profile=${StrategyProfiles.active(preferences).id} (multi-stage)"
+                    else "custom command line enabled (arguments omitted)"
             }
         }.getOrElse { "invalid settings: ${it.message ?: it.javaClass.simpleName}" }
         val configuredMode = runCatching { preferences.mode() }.getOrElse { Mode.VPN }
@@ -278,6 +284,11 @@ class MainActivity : AppCompatActivity() {
 
         binding = ActivityMainBinding.inflate(layoutInflater)
         setContentView(binding.root)
+        binding.brandVersion.text = getString(R.string.brand_version, BuildConfig.VERSION_NAME)
+        accent = ZapretAccent.current(this)
+        setupAccentSwatches()
+        applyAccent(animated = false)
+        if (savedInstanceState == null) playEntrance()
         restartModeAfterProfile = savedInstanceState
             ?.getString(STATE_RESTART_MODE_AFTER_PROFILE)
             ?.let { name -> runCatching { Mode.valueOf(name) }.getOrNull() }
@@ -286,7 +297,7 @@ class MainActivity : AppCompatActivity() {
             repeatOnLifecycle(Lifecycle.State.STARTED) {
                 launch {
                     combine(TelegramWsProxyService.running, TelegramWsProxyService.starting,
-                        TelegramWsProxyService.port) { _, _, _ -> Unit }
+                        TelegramWsProxyService.port, TelegramWsProxyService.reconnecting) { _, _, _, _ -> Unit }
                         .collect { updateTelegramStatus() }
                 }
                 combine(
@@ -320,7 +331,7 @@ class MainActivity : AppCompatActivity() {
         binding.routeDial.setOnClickListener { toggleConnection() }
         binding.modeRow.setOnClickListener { showModeChoice() }
         binding.settingsButton.setOnClickListener { openSettings() }
-        binding.strategyBadge.setOnClickListener {
+        binding.strategyRow.setOnClickListener {
             if (controlsLocked) return@setOnClickListener
             restartModeAfterProfile = appStatus
                 .takeIf { it.first == AppStatus.Running }
@@ -501,7 +512,7 @@ class MainActivity : AppCompatActivity() {
         fun product(id: String) = if (id in result.attemptedProducts)
             state(id in result.successfulProducts) else getString(R.string.media_probe_skipped)
         return getString(R.string.media_check_summary,
-            product("youtube-core"), product("youtube-media"),
+            product("youtube-core"), product("youtube-media"), product("youtube-stream"),
             if ("discord-core" !in result.attemptedProducts) getString(R.string.media_probe_skipped)
             else state("discord-core" in result.successfulProducts && "discord-gateway" in result.successfulProducts),
             state(result.udpLatencyMs != null))
@@ -550,10 +561,175 @@ class MainActivity : AppCompatActivity() {
         updatingTelegramSwitch = false
         binding.telegramSetupButton.isEnabled = !busy
         binding.telegramProxyStatus.setText(when {
+            TelegramWsProxyService.reconnecting.value -> R.string.telegram_proxy_reconnecting
             busy -> R.string.telegram_proxy_starting
             running -> R.string.telegram_proxy_ready
             else -> R.string.telegram_proxy_off
         })
+        binding.telegramProxyStatus.contentDescription = if (running)
+            getString(R.string.telegram_proxy_route_hint) else binding.telegramProxyStatus.text
+        binding.telegramProxyStatus.setTextColor(
+            if (running) accentColor else ContextCompat.getColor(this, R.color.zapret_muted)
+        )
+        binding.telegramIcon.imageTintList = ColorStateList.valueOf(
+            if (running) accentColor else ContextCompat.getColor(this, R.color.zapret_ink)
+        )
+    }
+
+    // ---- Look: accent, entrance and live status motion ----------------------------------------
+
+    private var accent = ZapretAccent.Mono
+    private val accentColor: Int
+        get() = accent.color(this)
+    private var dotPulse: android.animation.Animator? = null
+
+    private fun setupAccentSwatches() {
+        val container = binding.accentSwatches
+        container.removeAllViews()
+        val size = dp(30f).toInt()
+        val margin = dp(6f).toInt()
+        ZapretAccent.entries.forEach { option ->
+            val swatch = View(this).apply {
+                layoutParams = android.widget.LinearLayout.LayoutParams(size, size).apply {
+                    marginStart = margin
+                }
+                contentDescription = getString(option.label)
+                isClickable = true
+                isFocusable = true
+                tag = option
+                setOnClickListener { selectAccent(option) }
+            }
+            container.addView(swatch)
+        }
+        renderSwatches()
+    }
+
+    private fun renderSwatches() {
+        val ring = ContextCompat.getColor(this, R.color.zapret_ink)
+        val line = ContextCompat.getColor(this, R.color.zapret_line_strong)
+        for (index in 0 until binding.accentSwatches.childCount) {
+            val swatch = binding.accentSwatches.getChildAt(index)
+            val option = swatch.tag as ZapretAccent
+            val selected = option == accent
+            swatch.background = android.graphics.drawable.GradientDrawable().apply {
+                shape = android.graphics.drawable.GradientDrawable.OVAL
+                setColor(option.color(this@MainActivity))
+                setStroke(dp(if (selected) 2.5f else 1f).toInt(), if (selected) ring else line)
+            }
+            swatch.isSelected = selected
+            androidx.core.view.ViewCompat.setStateDescription(swatch,
+                getString(if (selected) R.string.strategy_selected else R.string.strategy_not_selected))
+            val scale = if (selected) 1f else 0.82f
+            if (uiAnimationsEnabled()) {
+                swatch.animate().scaleX(scale).scaleY(scale).setDuration(260L)
+                    .setInterpolator(pressOutInterpolator).start()
+            } else {
+                swatch.scaleX = scale
+                swatch.scaleY = scale
+            }
+        }
+    }
+
+    private fun selectAccent(option: ZapretAccent) {
+        if (option == accent) return
+        ZapretAccent.save(this, option)
+        accent = option
+        applyAccent(animated = true)
+        renderSwatches()
+    }
+
+    /** Pushes the accent into every accented control; the dial cross-fades its colour. */
+    private fun applyAccent(animated: Boolean) {
+        val color = accentColor
+        val onColor = accent.onColor(this)
+        binding.routeDial.setAccent(color, animated)
+        binding.autoPickButton.backgroundTintList = ColorStateList.valueOf(color)
+        binding.autoPickButton.setTextColor(onColor)
+        binding.checkProgress.setIndicatorColor(color)
+        val thumbs = ColorStateList(
+            arrayOf(intArrayOf(android.R.attr.state_checked), intArrayOf()),
+            intArrayOf(color, ContextCompat.getColor(this, R.color.zapret_muted)),
+        )
+        val tracks = ColorStateList(
+            arrayOf(intArrayOf(android.R.attr.state_checked), intArrayOf()),
+            intArrayOf(androidx.core.graphics.ColorUtils.setAlphaComponent(color, 110),
+                ContextCompat.getColor(this, R.color.zapret_line_strong)),
+        )
+        binding.telegramSwitch.thumbTintList = thumbs
+        binding.telegramSwitch.trackTintList = tracks
+        // Keep the Z cutout legible while the tile follows the chosen accent.
+        val tile = android.graphics.drawable.GradientDrawable().apply {
+            setColor(color)
+            cornerRadius = dp(9f)
+        }
+        val mark = androidx.core.content.ContextCompat.getDrawable(this, R.drawable.ic_brand_z)!!.mutate()
+        androidx.core.graphics.drawable.DrawableCompat.setTint(mark, onColor)
+        binding.brandMark.setImageDrawable(android.graphics.drawable.LayerDrawable(arrayOf(tile, mark)))
+        updateTelegramStatus()
+        renderStatusPill(appStatus.first == AppStatus.Running && !strategyProbeInProgress)
+    }
+
+    private fun renderStatusPill(active: Boolean) {
+        val dotColor = when {
+            strategyProbeInProgress -> ContextCompat.getColor(this, R.color.zapret_warn)
+            active -> accentColor
+            else -> ContextCompat.getColor(this, R.color.dial_quiet_strong)
+        }
+        binding.statusDot.backgroundTintList = ColorStateList.valueOf(dotColor)
+        binding.statusLabel.setTextColor(
+            if (active) accentColor else ContextCompat.getColor(this, R.color.zapret_muted)
+        )
+        if (active || strategyProbeInProgress) startDotPulse() else stopDotPulse()
+    }
+
+    private fun startDotPulse() {
+        if (dotPulse != null || !uiAnimationsEnabled() || !lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED)) return
+        val dot = binding.statusDot
+        dotPulse = android.animation.ObjectAnimator.ofPropertyValuesHolder(
+            dot,
+            android.animation.PropertyValuesHolder.ofFloat(View.ALPHA, 1f, 0.35f),
+            android.animation.PropertyValuesHolder.ofFloat(View.SCALE_X, 1f, 1.35f),
+            android.animation.PropertyValuesHolder.ofFloat(View.SCALE_Y, 1f, 1.35f),
+        ).apply {
+            duration = 900L
+            repeatMode = ValueAnimator.REVERSE
+            repeatCount = ValueAnimator.INFINITE
+            interpolator = PathInterpolator(0.4f, 0f, 0.6f, 1f)
+            start()
+        }
+    }
+
+    private fun stopDotPulse() {
+        dotPulse?.cancel()
+        dotPulse = null
+        binding.statusDot.alpha = 1f
+        binding.statusDot.scaleX = 1f
+        binding.statusDot.scaleY = 1f
+    }
+
+    /** Cards rise in one after another the first time the screen is shown. */
+    private fun playEntrance() {
+        if (!uiAnimationsEnabled()) return
+        val cards = listOf(
+            binding.headerRow, binding.telegramCard, binding.heroCard,
+            binding.routeCard, binding.checkCard, binding.accentCard,
+        )
+        cards.forEachIndexed { index, view ->
+            view.alpha = 0f
+            view.translationY = dp(18f)
+            view.animate()
+                .alpha(1f)
+                .translationY(0f)
+                .setStartDelay(60L + index * 55L)
+                .setDuration(520L)
+                .setInterpolator(pressOutInterpolator)
+                .start()
+        }
+        binding.routeDial.scaleX = 0.86f
+        binding.routeDial.scaleY = 0.86f
+        binding.routeDial.animate().scaleX(1f).scaleY(1f)
+            .setStartDelay(200L).setDuration(700L)
+            .setInterpolator(pressOutInterpolator).start()
     }
 
     private fun showModeChoice() {
@@ -683,15 +859,7 @@ class MainActivity : AppCompatActivity() {
                     else -> baseProxyPreferences.ip.trim()
                 }
                 val proxyPort = baseProxyPreferences.port
-                val candidates = buildList {
-                    add(previousActive)
-                    add(StrategyProfiles.Profile.Split)
-                    add(StrategyProfiles.Profile.Tls)
-                    add(StrategyProfiles.Profile.Strong)
-                    add(StrategyProfiles.Profile.Messaging)
-                    add(StrategyProfiles.Profile.Games)
-                    add(StrategyProfiles.Profile.Balanced)
-                }.distinct()
+                val candidates = (listOf(previousActive) + StrategyProfiles.probeOrder).distinct()
 
                 var selected: StrategyProfiles.Profile? = null
                 var selectedResult: StrategyProbeResult? = null
@@ -704,7 +872,7 @@ class MainActivity : AppCompatActivity() {
                 for ((index, candidate) in candidates.withIndex()) {
                     binding.checkResult.text = getString(R.string.media_probe_progress,
                         index + 1, candidates.size, getString(candidate.title))
-                    val proxyPreferences = StrategyProfiles.candidatePreferences(
+                    val proxyPreferences = StrategyProfiles.probePreferences(
                         baseProxyPreferences,
                         candidate,
                     )
@@ -931,16 +1099,19 @@ class MainActivity : AppCompatActivity() {
                             ) return null
                             it.getOutputStream().apply {
                                 write(("GET " + target.path + " HTTP/1.1\r\nHost: " + host +
-                                    "\r\nUser-Agent: Zapret-Mobile-Probe\r\nConnection: close\r\n\r\n")
+                                    "\r\nUser-Agent: Zapret-Mobile-Probe\r\nAccept-Encoding: identity\r\nConnection: close\r\n\r\n")
                                     .toByteArray(Charsets.US_ASCII))
                                 flush()
                             }
-                            val statusLine = MediaProbePolicy.readStatusLine(it.getInputStream()) {
-                                val remaining = 12_000L - (SystemClock.elapsedRealtime() - startedAt)
+                            val beforeRead = {
+                                val remaining = target.deadlineMs - (SystemClock.elapsedRealtime() - startedAt)
                                 if (remaining <= 0L) throw java.net.SocketTimeoutException("HTTP probe deadline")
                                 it.soTimeout = remaining.coerceAtMost(3_500L).toInt()
-                            } ?: return null
+                            }
+                            val httpInput = it.getInputStream()
+                            val statusLine = MediaProbePolicy.readStatusLine(httpInput, beforeRead) ?: return null
                             if (!MediaProbePolicy.acceptsStatus(statusLine, target.allowNotFound)) return null
+                            if (!MediaProbePolicy.readBodyAtLeast(httpInput, target.minBytes, beforeRead)) return null
                         }
                 SystemClock.elapsedRealtime() - startedAt
             }
@@ -1129,19 +1300,18 @@ class MainActivity : AppCompatActivity() {
                 Mode.Proxy -> R.string.mode_proxy_value
             }
         )
-        binding.strategyBadge.text = getString(
-            R.string.strategy_badge,
-            StrategyProfiles.title(this, preferences),
-        )
+        val strategyTitle = StrategyProfiles.title(this, preferences)
+        binding.strategyBadge.text = strategyTitle
+        binding.strategyRow.contentDescription = getString(R.string.strategy_badge, strategyTitle)
         binding.routeDial.contentDescription = getString(R.string.dial_toggle)
 
         when (status) {
             AppStatus.Halted -> {
                 binding.routeDial.setRunning(false)
                 binding.routeDial.contentDescription = getString(R.string.dial_toggle)
-                binding.statusDot.backgroundTintList = ColorStateList.valueOf(
-                    ContextCompat.getColor(this, R.color.dial_quiet_strong)
-                )
+                binding.statusLabel.setText(R.string.status_label_off)
+                binding.statusHint.setText(R.string.status_hint_off)
+                binding.metricsRow.alpha = 0.55f
                 when (selectedMode) {
                     Mode.VPN -> {
                         binding.statusText.setText(R.string.vpn_disconnected)
@@ -1160,9 +1330,11 @@ class MainActivity : AppCompatActivity() {
             AppStatus.Running -> {
                 binding.routeDial.setRunning(true)
                 binding.routeDial.contentDescription = getString(R.string.dial_toggle)
-                binding.statusDot.backgroundTintList = ColorStateList.valueOf(
-                    ContextCompat.getColor(this, R.color.zapret_violet_soft)
+                binding.statusLabel.setText(
+                    if (mode == Mode.VPN) R.string.status_label_vpn else R.string.status_label_proxy
                 )
+                binding.statusHint.text = getString(R.string.status_hint_on, strategyTitle)
+                binding.metricsRow.alpha = 1f
                 when (mode) {
                     Mode.VPN -> {
                         binding.statusText.setText(R.string.vpn_connected)
@@ -1183,8 +1355,12 @@ class MainActivity : AppCompatActivity() {
             binding.routeDial.setRunning(false)
             binding.statusText.setText(R.string.strategy_auto_checking)
             binding.statusButton.setText(R.string.strategy_auto_checking)
+            binding.statusLabel.setText(R.string.status_label_busy)
+            binding.statusHint.setText(R.string.status_hint_busy)
             stopMetricsLoop()
         }
+        binding.routeDial.setBusy(controlsLocked)
+        renderStatusPill(status == AppStatus.Running && !strategyProbeInProgress)
         if (controlsLocked) binding.statusButton.isEnabled = false
 
         val stateChanged = lastVisualStatus != null &&
@@ -1199,7 +1375,9 @@ class MainActivity : AppCompatActivity() {
         binding.routeDial.isEnabled = safeEnabled
         binding.statusButton.isEnabled = safeEnabled
         binding.modeRow.isEnabled = safeEnabled
-        binding.strategyBadge.isEnabled = safeEnabled
+        binding.strategyRow.isEnabled = safeEnabled
+        binding.strategyRow.alpha = if (safeEnabled) 1f else 0.5f
+        binding.modeRow.alpha = if (safeEnabled) 1f else 0.5f
         binding.settingsButton.isEnabled = safeEnabled
         binding.checkButton.isEnabled = safeEnabled
         binding.autoPickButton.isEnabled = (strategyProbeInProgress && strategyProbeJob?.isActive == true) ||
@@ -1210,6 +1388,8 @@ class MainActivity : AppCompatActivity() {
     private fun animateConnectionState() {
         val views = listOf(
             binding.statusText,
+            binding.statusHint,
+            binding.statusLabel,
             binding.modeValue,
             binding.strategyBadge,
         )
@@ -1219,9 +1399,6 @@ class MainActivity : AppCompatActivity() {
                 it.alpha = 1f
                 it.translationY = 0f
             }
-            binding.statusDot.alpha = 1f
-            binding.statusDot.scaleX = 1f
-            binding.statusDot.scaleY = 1f
             return
         }
 
@@ -1237,18 +1414,6 @@ class MainActivity : AppCompatActivity() {
                 .setInterpolator(pressInInterpolator)
                 .start()
         }
-
-        binding.statusDot.animate().cancel()
-        binding.statusDot.alpha = 0.4f
-        binding.statusDot.scaleX = 0.72f
-        binding.statusDot.scaleY = 0.72f
-        binding.statusDot.animate()
-            .alpha(1f)
-            .scaleX(1f)
-            .scaleY(1f)
-            .setDuration(260L)
-            .setInterpolator(pressInInterpolator)
-            .start()
     }
 
     private fun startMetricsLoop() {
@@ -1269,7 +1434,7 @@ class MainActivity : AppCompatActivity() {
         metricsJob?.cancel()
         metricsJob = null
         connectionStartedAt = 0L
-        binding.connectionUptime.text = getString(R.string.session_uptime, "00:00:00")
+        binding.connectionUptime.setText(R.string.uptime_zero)
         binding.connectionTraffic.text = getString(
             R.string.connection_traffic,
             "0 Б",
@@ -1283,7 +1448,7 @@ class MainActivity : AppCompatActivity() {
         val minutes = (elapsed % 3_600L) / 60L
         val seconds = elapsed % 60L
         val uptime = String.format(Locale.ROOT, "%02d:%02d:%02d", hours, minutes, seconds)
-        binding.connectionUptime.text = getString(R.string.session_uptime, uptime)
+        binding.connectionUptime.text = uptime
         val stats = if (appStatus.second == Mode.VPN) runCatching {
             TProxyService.TProxyGetStats().takeIf { it.size == 4 }
         }.getOrNull() else null
@@ -1293,6 +1458,7 @@ class MainActivity : AppCompatActivity() {
     }
 
     override fun onStop() {
+        stopDotPulse()
         metricsJob?.cancel()
         metricsJob = null
         super.onStop()

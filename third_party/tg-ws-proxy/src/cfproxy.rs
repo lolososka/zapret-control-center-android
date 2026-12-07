@@ -293,20 +293,21 @@ pub fn init_cfproxy_domains() {
     }
 }
 
-pub fn start_cfproxy_refresh() {
+pub async fn start_cfproxy_refresh() {
+    if !CFPROXY_ENABLED.load(std::sync::atomic::Ordering::Relaxed) {
+        return;
+    }
     if !should_refresh_cfproxy_domains() {
         ldebug!(" CF: кеш свежий, пропускаю обновление списка");
         return;
     }
-    tokio::spawn(async move {
-        for _ in 0..3 {
-            if try_refresh_cfproxy_domains().await {
-                return;
-            }
-            tokio::time::sleep(Duration::from_secs(10)).await;
+    for _ in 0..3 {
+        if try_refresh_cfproxy_domains().await {
+            return;
         }
-        ldebug!(" CF: обновить список доменов не удалось, остаюсь на кеше/встроенном списке");
-    });
+        tokio::time::sleep(Duration::from_secs(10)).await;
+    }
+    ldebug!(" CF: обновить список доменов не удалось, остаюсь на кеше/встроенном списке");
 }
 
 pub async fn try_refresh_cfproxy_domains() -> bool {

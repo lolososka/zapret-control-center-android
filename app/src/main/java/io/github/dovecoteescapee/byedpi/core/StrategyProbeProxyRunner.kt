@@ -77,10 +77,16 @@ class StrategyProbeProxyRunner(
                         )
 
                         is ByeDpiProxyCmdPreferences -> {
-                            // Command-line preferences may choose their own endpoint,
-                            // so there is no reliable address to health-check here.
-                            yield()
-                            worker.isActive
+                            val ip = preferences.listenIp
+                            val port = preferences.listenPort
+                            if (ip != null && port != null) {
+                                Socks5Health.awaitReady(ip, port, readinessTimeoutMs)
+                            } else {
+                                // A user command line may choose its own endpoint,
+                                // so there is no reliable address to health-check.
+                                yield()
+                                worker.isActive
+                            }
                         }
                     }
 

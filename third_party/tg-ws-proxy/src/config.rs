@@ -16,6 +16,9 @@ pub const DEFAULT_POOL_SZ: i32 = 4;
 
 pub const DC_FAIL_COOLDOWN: f64 = 30.0;
 pub const WS_FAIL_TIMEOUT: f64 = 2.0;
+// First direct attempt per DC. A DPI blackhole must not stall Telegram for 10 s
+// before the Cloudflare/TCP fallback is tried.
+pub const WS_FIRST_TIMEOUT: f64 = 5.0;
 
 pub const BRIDGE_READ_TIMEOUT: Duration = Duration::from_secs(120);
 pub const BRIDGE_PING_INTERVAL: Duration = Duration::from_secs(30);
@@ -125,7 +128,9 @@ pub static DC_OVERRIDES: Lazy<HashMap<i32, i32>> = Lazy::new(|| {
 
 // Global state
 pub static DC_OPT: Lazy<RwLock<HashMap<i32, String>>> = Lazy::new(|| RwLock::new(HashMap::new()));
-pub static WS_BLACKLIST: Lazy<RwLock<HashMap<(i32, i32), bool>>> =
+// Redirects can be transient (network/captive portal/DC migration). Never ban
+// a Telegram DC for the lifetime of the process.
+pub static WS_BLACKLIST: Lazy<RwLock<HashMap<(i32, i32), f64>>> =
     Lazy::new(|| RwLock::new(HashMap::new()));
 pub static DC_FAIL_UNTIL: Lazy<RwLock<HashMap<(i32, i32), f64>>> =
     Lazy::new(|| RwLock::new(HashMap::new()));

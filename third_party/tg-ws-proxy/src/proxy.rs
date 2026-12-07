@@ -208,6 +208,12 @@ impl WsPool {
             if let Ok(Some(ws)) = h.await {
                 let now = now_unix();
                 let mut q = state.queue.lock().await;
+                if self.cancel_token.is_cancelled() {
+                    // A completed dial may race StopProxy. Do not repopulate
+                    // a pool belonging to the previous listener generation.
+                    drop(ws);
+                    continue;
+                }
                 if q.len() < 16 {
                     q.push_back(PoolEntry { ws, created: now });
                 } else {
@@ -319,7 +325,7 @@ pub async fn bridge_ws(
 ) {
     let ws = Arc::new(ws);
     let last_activity = Arc::new(Mutex::new(std::time::Instant::now()));
-    let cancel = Arc::new(tokio::sync::Notify::new());
+    let cancel = CancellationToken::new();
 
     let (mut conn_read, mut conn_write) = conn.into_split();
 
@@ -334,12 +340,12 @@ pub async fn bridge_ws(
         loop {
             tokio::select! {
                 _ = cancel_token_ping.cancelled() => return,
-                _ = cancel_ping.notified() => return,
+                _ = cancel_ping.cancelled() => return,
                 _ = interval.tick() => {
                     let idle = la_ping.lock().await.elapsed();
                     if idle > BRIDGE_PING_INTERVAL {
                         if ws_ping.send_ping().await.is_err() {
-                            cancel_ping.notify_waiters();
+                            cancel_ping.cancel();
                             return;
                         }
                     }
@@ -353,12 +359,12 @@ pub async fn bridge_ws(
     let la_up = last_activity.clone();
     let cancel_up = cancel.clone();
     let cancel_token_up = cancel_token.clone();
-    let up_task = tokio::spawn(async move {
+    let up_task = async move {
         let mut buf = vec![0u8; WS_BRIDGE_CHUNK_SIZE];
         loop {
             let read_res = tokio::select! {
                 _ = cancel_token_up.cancelled() => break,
-                _ = cancel_up.notified() => break,
+                _ = cancel_up.cancelled() => break,
                 r = tokio::time::timeout(BRIDGE_READ_TIMEOUT, conn_read.read(&mut buf)) => r,
             };
             let n = match read_res {
@@ -409,19 +415,19 @@ pub async fn bridge_ws(
                 break;
             }
         }
-        cancel_up.notify_waiters();
-    });
+        cancel_up.cancel();
+    };
 
     // down: ws -> client
     let ws_down = ws.clone();
     let la_down = last_activity.clone();
     let cancel_down = cancel.clone();
     let cancel_token_down = cancel_token.clone();
-    let down_task = tokio::spawn(async move {
+    let down_task = async move {
         loop {
             let recv_res = tokio::select! {
                 _ = cancel_token_down.cancelled() => break,
-                _ = cancel_down.notified() => break,
+                _ = cancel_down.cancelled() => break,
                 r = ws_down.recv_with_timeout(BRIDGE_READ_TIMEOUT) => r,
             };
             let mut data = match recv_res {
@@ -434,16 +440,22 @@ pub async fn bridge_ws(
 
             tg_dec.xor(&mut data);
             clt_enc.xor(&mut data);
-            if conn_write.write_all(&data).await.is_err() {
+            let written = tokio::select! {
+                _ = cancel_token_down.cancelled() => break,
+                _ = cancel_down.cancelled() => break,
+                result = tokio::time::timeout(WS_WRITE_TIMEOUT, conn_write.write_all(&data)) => result,
+            };
+            if !matches!(written, Ok(Ok(()))) {
                 break;
             }
         }
-        cancel_down.notify_waiters();
-    });
+        cancel_down.cancel();
+    };
 
-    let _ = up_task.await;
-    let _ = down_task.await;
-    cancel.notify_waiters();
+    // Both halves belong to this session. Dropping the parent on network loss
+    // must close them, not detach tasks holding old sockets and secret state.
+    tokio::join!(up_task, down_task);
+    cancel.cancel();
     ping_task.abort();
 
     ws.close().await;
@@ -475,7 +487,7 @@ pub async fn bridge_tcp(
     let tg_enc = Arc::new(Mutex::new(tg_enc));
     let tg_dec = Arc::new(Mutex::new(tg_dec));
 
-    let cancel = Arc::new(tokio::sync::Notify::new());
+    let cancel = CancellationToken::new();
 
     let cancel_up = cancel.clone();
     let cancel_token_up = cancel_token.clone();
@@ -486,7 +498,7 @@ pub async fn bridge_tcp(
         loop {
             let n = tokio::select! {
                 _ = cancel_token_up.cancelled() => break,
-                _ = cancel_up.notified() => break,
+                _ = cancel_up.cancelled() => break,
                 r = tokio::time::timeout(BRIDGE_READ_TIMEOUT, c_read.read(&mut buf)) => match r {
                     Ok(Ok(0)) => break,
                     Ok(Ok(n)) => n,
@@ -497,11 +509,16 @@ pub async fn bridge_tcp(
             STATS.bytes_up.fetch_add(n as i64, Ordering::Relaxed);
             clt_dec_up.lock().await.xor(chunk);
             tg_enc_up.lock().await.xor(chunk);
-            if r_write.write_all(chunk).await.is_err() {
+            let written = tokio::select! {
+                _ = cancel_token_up.cancelled() => break,
+                _ = cancel_up.cancelled() => break,
+                result = tokio::time::timeout(WS_WRITE_TIMEOUT, r_write.write_all(chunk)) => result,
+            };
+            if !matches!(written, Ok(Ok(()))) {
                 break;
             }
         }
-        cancel_up.notify_waiters();
+        cancel_up.cancel();
     };
 
     let cancel_down = cancel.clone();
@@ -513,7 +530,7 @@ pub async fn bridge_tcp(
         loop {
             let n = tokio::select! {
                 _ = cancel_token_down.cancelled() => break,
-                _ = cancel_down.notified() => break,
+                _ = cancel_down.cancelled() => break,
                 r = tokio::time::timeout(BRIDGE_READ_TIMEOUT, r_read.read(&mut buf)) => match r {
                     Ok(Ok(0)) => break,
                     Ok(Ok(n)) => n,
@@ -524,11 +541,16 @@ pub async fn bridge_tcp(
             STATS.bytes_down.fetch_add(n as i64, Ordering::Relaxed);
             tg_dec_down.lock().await.xor(chunk);
             clt_enc_down.lock().await.xor(chunk);
-            if c_write.write_all(chunk).await.is_err() {
+            let written = tokio::select! {
+                _ = cancel_token_down.cancelled() => break,
+                _ = cancel_down.cancelled() => break,
+                result = tokio::time::timeout(WS_WRITE_TIMEOUT, c_write.write_all(chunk)) => result,
+            };
+            if !matches!(written, Ok(Ok(()))) {
                 break;
             }
         }
-        cancel_down.notify_waiters();
+        cancel_down.cancel();
     };
 
     tokio::join!(up, down);
@@ -963,7 +985,11 @@ pub async fn handle_client(pool: Arc<WsPool>, mut conn: TcpStream, cancel_token:
     let dc_configured = target_opt.is_some();
     let target = target_opt.unwrap_or_default();
 
-    let blacklisted = WS_BLACKLIST.read().get(&dc_key).copied().unwrap_or(false);
+    let blacklisted = {
+        let mut cooldowns = WS_BLACKLIST.write();
+        cooldowns.retain(|_, until| *until > now);
+        cooldowns.contains_key(&dc_key)
+    };
 
     if !dc_configured || blacklisted {
         do_fallback(
@@ -987,7 +1013,7 @@ pub async fn handle_client(pool: Arc<WsPool>, mut conn: TcpStream, cancel_token:
     let ws_timeout = if now < fail_until {
         WS_FAIL_TIMEOUT
     } else {
-        10.0
+        WS_FIRST_TIMEOUT
     };
 
     let domains = ws_domains(dc, is_media);
@@ -1001,7 +1027,7 @@ pub async fn handle_client(pool: Arc<WsPool>, mut conn: TcpStream, cancel_token:
     if ws_opt.is_none() {
         lwarn!(" DC{}{}: все попытки WS провалены (DPI/Интернет)", dc, m_tag);
         if ws_failed_redirect && all_redirects {
-            WS_BLACKLIST.write().insert(dc_key, true);
+            WS_BLACKLIST.write().insert(dc_key, now_unix_f64() + DC_FAIL_COOLDOWN);
             lwarn!(" DC{}{} заблокирован (302)", dc, m_tag);
         } else {
             DC_FAIL_UNTIL.write().insert(dc_key, now + DC_FAIL_COOLDOWN);
@@ -1041,7 +1067,7 @@ pub async fn handle_client(pool: Arc<WsPool>, mut conn: TcpStream, cancel_token:
         match retry_ws {
             None => {
                 if retry_failed_redirect && retry_all_redirects {
-                    WS_BLACKLIST.write().insert(dc_key, true);
+                    WS_BLACKLIST.write().insert(dc_key, now_unix_f64() + DC_FAIL_COOLDOWN);
                     lwarn!(" DC{}{} заблокирован (302)", dc, m_tag);
                 }
                 lwarn!(" direct fallback DC{}{}", dc, m_tag);
@@ -1124,9 +1150,19 @@ pub async fn connect_direct_ws(
     }
     let mut ws_failed_redirect = false;
     let mut all_redirects = true;
+    let deadline = tokio::time::Instant::now() + ws_connect_timeout(timeout);
 
     for dom in domains {
-        match ws_connect(target, dom, "/apiws", timeout).await {
+        // One budget for the complete direct attempt, not a fresh TCP/TLS/HTTP
+        // timeout for each SNI. A blackholed route must reach fallback promptly.
+        let attempt = match tokio::time::timeout_at(deadline, ws_connect(target, dom, "/apiws", timeout)).await {
+            Ok(result) => result,
+            Err(_) => {
+                STATS.ws_errors.fetch_add(1, Ordering::Relaxed);
+                return (None, ws_failed_redirect, false);
+            }
+        };
+        match attempt {
             Ok(ws) => return (Some(ws), ws_failed_redirect, false),
             Err(e) => {
                 STATS.ws_errors.fetch_add(1, Ordering::Relaxed);
@@ -1162,15 +1198,16 @@ pub async fn run_proxy(
         *m = dc_opt_map.clone();
     }
 
-    start_cfproxy_refresh();
+    let cancel_refresh = cancel_root.clone();
+    tokio::spawn(async move {
+        tokio::select! {
+            _ = cancel_refresh.cancelled() => {},
+            _ = start_cfproxy_refresh() => {},
+        }
+    });
 
-    {
-        let p = pool.clone();
-        let map = dc_opt_map.clone();
-        tokio::spawn(async move {
-            p.warmup(&map).await;
-        });
-    }
+    // Fill only the DC actually requested by Telegram (WsPool::get). Eagerly
+    // warming every default DC would open 48 connections on each network change.
 
     linfo!("━━━━━━━━━━━━━━━━━━━━━━━━━━━━");
     linfo!("  TG WS Proxy запущен");
@@ -1190,18 +1227,23 @@ pub async fn run_proxy(
         }
     });
 
+    let mut clients = tokio::task::JoinSet::new();
     loop {
         tokio::select! {
             _ = cancel_root.cancelled() => {
                 break;
             }
+            _ = clients.join_next(), if !clients.is_empty() => {},
             accept = listener.accept() => {
                 match accept {
                     Ok((conn, _)) => {
                         let p = pool.clone();
                         let cancel = cancel_root.child_token();
-                        tokio::spawn(async move {
-                            handle_client(p, conn, cancel).await;
+                        clients.spawn(async move {
+                            tokio::select! {
+                                _ = cancel.cancelled() => {},
+                                _ = handle_client(p, conn, cancel.clone()) => {},
+                            }
                         });
                     }
                     Err(_) => {
@@ -1214,21 +1256,23 @@ pub async fn run_proxy(
 
     drop(listener);
     cancel_root.cancel();
-    tokio::time::sleep(Duration::from_millis(100)).await;
+    clients.shutdown().await;
     pool.close_all().await;
     Ok(())
 }
 
 pub fn parse_cidr_pool(cidrs_str: &str) -> HashMap<i32, String> {
-    let mut result = HashMap::new();
+    // Empty input means the built-in Telegram DCs, not 'disable direct WS'.
+    // Apply overrides on top so one override cannot erase all other DCs.
+    let mut result: HashMap<i32, String> = DC_DEFAULT_IPS.iter()
+        .map(|(dc, ip)| (*dc, (*ip).to_string())).collect();
     if cidrs_str.trim().is_empty() {
         return result;
     }
     for pair in cidrs_str.split(',') {
-        let parts: Vec<&str> = pair.split(':').collect();
-        if parts.len() == 2 {
-            let dc_raw = parts[0].trim();
-            let ip_raw = parts[1].trim();
+        if let Some((dc_raw, ip_raw)) = pair.split_once(':') {
+            let dc_raw = dc_raw.trim();
+            let ip_raw = ip_raw.trim().trim_start_matches('[').trim_end_matches(']');
             if let Ok(dc) = dc_raw.parse::<i32>() {
                 if !ip_raw.is_empty() {
                     if let Ok(ip) = ip_raw.parse::<std::net::IpAddr>() {
@@ -1239,4 +1283,33 @@ pub fn parse_cidr_pool(cidrs_str: &str) -> HashMap<i32, String> {
         }
     }
     result
+}
+
+#[cfg(test)]
+mod route_tests {
+    use super::*;
+
+    #[test]
+    fn empty_config_keeps_all_builtin_routes() {
+        let routes = parse_cidr_pool("");
+        assert_eq!(routes.len(), DC_DEFAULT_IPS.len());
+        assert_eq!(routes.get(&2).map(String::as_str), Some("149.154.167.51"));
+    }
+
+    #[test]
+    fn overrides_do_not_disable_other_dcs() {
+        let routes = parse_cidr_pool("2:192.0.2.10,-2:[2001:db8::2],bad:invalid,3:not-an-ip");
+        assert_eq!(routes[&2], "192.0.2.10");
+        assert_eq!(routes[&-2], "2001:db8::2");
+        assert_eq!(routes[&3], DC_DEFAULT_IPS[&3]);
+        assert_eq!(routes[&5], DC_DEFAULT_IPS[&5]);
+    }
+
+    #[tokio::test]
+    async fn cancellation_is_not_lost_before_reader_waits() {
+        let signal = CancellationToken::new();
+        signal.cancel();
+        tokio::time::timeout(Duration::from_millis(100), signal.cancelled())
+            .await.expect("EOF/stop must wake a late subscriber");
+    }
 }

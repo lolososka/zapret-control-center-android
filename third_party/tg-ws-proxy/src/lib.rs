@@ -73,9 +73,15 @@ pub unsafe extern "C" fn StartProxy(
     }
 
     let host = cstr_to_string(c_host);
+    if host.parse::<std::net::IpAddr>().is_err() || !(1..=65535).contains(&port) {
+        return -2;
+    }
     let go_port = port as u16;
     let dc_ips_str = cstr_to_string(c_dc_ips);
     let secret_str = cstr_to_string(c_secret);
+    if secret_str.len() != 32 || hex::decode(&secret_str).is_err() {
+        return -2;
+    }
     let is_verbose = verbose != 0;
 
     init_logging(is_verbose);
@@ -122,13 +128,14 @@ pub unsafe extern "C" fn StartProxy(
     });
 
     // Ждём результат bind
-    match rx.recv() {
+    match rx.recv_timeout(std::time::Duration::from_secs(5)) {
         Ok(Ok(())) => {}
         Ok(Err(_)) => {
             handle.abort();
             return -3;
         }
         Err(_) => {
+            cancel_tasks.cancel();
             handle.abort();
             return -3;
         }
@@ -159,10 +166,14 @@ pub extern "C" fn StopProxy() -> c_int {
 
     let rt = runtime();
     let pool = state.pool.clone();
-    let handle = state.handle;
+    let mut handle = state.handle;
     rt.block_on(async move {
         linfo!("StopProxy: waiting for proxy tasks to finish (max 2s)");
-        let _ = tokio::time::timeout(std::time::Duration::from_secs(2), handle).await;
+        if tokio::time::timeout(std::time::Duration::from_secs(2), &mut handle).await.is_err() {
+            // Dropping a JoinHandle detaches it; it does not abort the listener.
+            handle.abort();
+            let _ = handle.await;
+        }
         linfo!("StopProxy: closing pool connections");
         pool.close_all().await;
         linfo!("StopProxy: done");
@@ -250,5 +261,37 @@ pub unsafe extern "C" fn FreeString(p: *mut c_char) {
     }
     unsafe {
         let _ = CString::from_raw(p);
+    }
+}
+
+#[cfg(test)]
+mod lifecycle_tests {
+    use super::*;
+    use std::net::{Ipv4Addr, TcpListener, TcpStream};
+
+    #[test]
+    fn invalid_config_bind_conflict_and_repeated_restart_release_the_port() {
+        let host = CString::new("127.0.0.1").unwrap();
+        let secret = CString::new("0123456789abcdef0123456789abcdef").unwrap();
+        let empty = CString::new("").unwrap();
+        CFPROXY_ENABLED.store(false, Ordering::Relaxed);
+        let start = |port: i32| unsafe { StartProxy(host.as_ptr(), port, empty.as_ptr(), secret.as_ptr(), 0) };
+        assert_eq!(start(0), -2);
+        assert_eq!(start(65536), -2);
+        assert_eq!(unsafe { StartProxy(host.as_ptr(), 1443, empty.as_ptr(), empty.as_ptr(), 0) }, -2);
+        let reserved = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
+        let port = reserved.local_addr().unwrap().port();
+        assert_eq!(start(port.into()), -3);
+        drop(reserved);
+        for _ in 0..5 {
+            assert_eq!(start(port.into()), 0);
+            assert!(TcpStream::connect((Ipv4Addr::LOCALHOST, port)).is_ok());
+            assert_eq!(start(port.into()), -1);
+            assert_eq!(StopProxy(), 0);
+            let rebound = TcpListener::bind((Ipv4Addr::LOCALHOST, port)).unwrap();
+            drop(rebound);
+        }
+        assert_eq!(StopProxy(), -1);
+        CFPROXY_ENABLED.store(true, Ordering::Relaxed);
     }
 }

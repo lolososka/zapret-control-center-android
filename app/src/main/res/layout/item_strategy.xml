@@ -1,0 +1,33 @@
+<?xml version="1.0" encoding="utf-8"?>
+<com.google.android.material.card.MaterialCardView xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:app="http://schemas.android.com/apk/res-auto"
+    android:layout_width="match_parent" android:layout_height="wrap_content" android:layout_marginBottom="10dp"
+    android:clickable="true" android:focusable="true" android:checkable="true"
+    app:checkedIcon="@null"
+    app:cardBackgroundColor="@color/zapret_porcelain" app:cardCornerRadius="18dp"
+    app:cardElevation="0dp" app:strokeColor="@color/zapret_line" app:strokeWidth="1dp"
+    app:rippleColor="@color/zapret_line_strong">
+    <LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content"
+        android:orientation="horizontal" android:gravity="center_vertical" android:padding="16dp"
+        android:importantForAccessibility="noHideDescendants">
+        <LinearLayout android:layout_width="0dp" android:layout_height="wrap_content" android:layout_weight="1"
+            android:orientation="vertical">
+            <LinearLayout android:layout_width="wrap_content" android:layout_height="wrap_content"
+                android:orientation="horizontal" android:gravity="center_vertical">
+                <TextView android:id="@+id/strategy_title" android:layout_width="wrap_content" android:layout_height="wrap_content"
+                    android:textSize="16sp" android:fontFamily="sans-serif-medium" android:textColor="@color/zapret_ink" />
+                <TextView android:id="@+id/strategy_new" android:layout_width="wrap_content" android:layout_height="wrap_content"
+                    android:layout_marginStart="8dp" android:background="@drawable/bg_pill"
+                    android:paddingStart="7dp" android:paddingEnd="7dp" android:paddingTop="2dp" android:paddingBottom="2dp"
+                    android:text="@string/strategy_new_badge" android:fontFamily="monospace" android:letterSpacing="0.08"
+                    android:textSize="11sp" android:visibility="gone" />
+            </LinearLayout>
+            <TextView android:id="@+id/strategy_description" android:layout_width="match_parent" android:layout_height="wrap_content"
+                android:layout_marginTop="5dp" android:textSize="12sp"
+                android:textColor="@color/zapret_muted" android:lineSpacingExtra="3dp" />
+        </LinearLayout>
+        <ImageView android:id="@+id/strategy_check" android:layout_width="26dp" android:layout_height="26dp"
+            android:layout_marginStart="12dp" android:padding="4dp" android:src="@drawable/ic_check"
+            android:contentDescription="@null" android:importantForAccessibility="no" android:alpha="0" />
+    </LinearLayout>
+</com.google.android.material.card.MaterialCardView>

@@ -5,6 +5,7 @@ import android.os.Bundle
 import androidx.preference.*
 import io.github.dovecoteescapee.byedpi.R
 import io.github.dovecoteescapee.byedpi.core.ByeDpiProxyUIPreferences
+import io.github.dovecoteescapee.byedpi.core.StrategyProfiles
 import io.github.dovecoteescapee.byedpi.core.ByeDpiProxyUIPreferences.DesyncMethod.*
 import io.github.dovecoteescapee.byedpi.core.ByeDpiProxyUIPreferences.HostsMode.*
 import io.github.dovecoteescapee.byedpi.utility.*
@@ -12,7 +13,14 @@ import io.github.dovecoteescapee.byedpi.utility.*
 class ByeDpiUISettingsFragment : PreferenceFragmentCompat() {
 
     private val preferenceListener =
-        SharedPreferences.OnSharedPreferenceChangeListener { _, _ ->
+        SharedPreferences.OnSharedPreferenceChangeListener { preferences, key ->
+            // Hand-tuning a single method means the user left the multi-stage
+            // profile; otherwise its command line would keep overriding the edit.
+            if (key in StrategyProfiles.manualTuningKeys &&
+                preferences.contains(StrategyProfiles.ARGS_KEY)
+            ) {
+                preferences.edit().remove(StrategyProfiles.ARGS_KEY).apply()
+            }
             updatePreferences()
         }
 

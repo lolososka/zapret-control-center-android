@@ -6,15 +6,27 @@ import io.github.dovecoteescapee.byedpi.utility.shellSplit
 
 sealed interface ByeDpiProxyPreferences {
     companion object {
-        fun fromSharedPreferences(preferences: SharedPreferences): ByeDpiProxyPreferences =
-            when (preferences.getBoolean("byedpi_enable_cmd_settings", false)) {
-                true -> ByeDpiProxyCmdPreferences(preferences)
-                false -> ByeDpiProxyUIPreferences(preferences)
+        fun fromSharedPreferences(preferences: SharedPreferences): ByeDpiProxyPreferences {
+            if (preferences.getBoolean("byedpi_enable_cmd_settings", false)) {
+                return ByeDpiProxyCmdPreferences(preferences)
             }
+            val ui = ByeDpiProxyUIPreferences(preferences)
+            val profileArgs = preferences.getString(StrategyProfiles.ARGS_KEY, null)
+            return if (profileArgs.isNullOrBlank()) ui
+            else ByeDpiProxyCmdPreferences.forProfile(ui, profileArgs)
+        }
     }
 }
 
-class ByeDpiProxyCmdPreferences(val args: Array<String>) : ByeDpiProxyPreferences {
+/**
+ * Raw ByeDPI arguments. [listenIp]/[listenPort] are known only when the app built
+ * the command line itself, so callers can health-check the listener.
+ */
+class ByeDpiProxyCmdPreferences(
+    val args: Array<String>,
+    val listenIp: String? = null,
+    val listenPort: Int? = null,
+) : ByeDpiProxyPreferences {
     constructor(cmd: String) : this(cmdToArgs(cmd))
 
     constructor(preferences: SharedPreferences) : this(
@@ -29,6 +41,42 @@ class ByeDpiProxyCmdPreferences(val args: Array<String>) : ByeDpiProxyPreference
             val firstArgIndex = cmd.indexOf("-")
             val argsStr = (if (firstArgIndex > 0) cmd.substring(firstArgIndex) else cmd).trim()
             return arrayOf("ciadpi") + shellSplit(argsStr)
+        }
+
+        /** A built-in multi-stage profile on the listen address and limits from the UI settings. */
+        fun forProfile(base: ByeDpiProxyUIPreferences, profileArgs: String): ByeDpiProxyCmdPreferences {
+            val globals = buildList {
+                add("-i"); add(base.ip)
+                add("-p"); add(base.port.toString())
+                add("-c"); add(base.maxConnections.toString())
+                add("-b"); add(base.bufferSize.toString())
+                if (base.noDomain) add("-N")
+                if (base.tcpFastOpen) add("-F")
+                if (base.customTtl) { add("-g"); add(base.defaultTtl.toString()) }
+            }
+            val stages = buildList {
+                // Match the native UI editor's semantics: whitelist entries
+                // pass untouched; blacklist entries are the only desync targets.
+                val hosts = base.hosts?.let { ":$it" }
+                if (hosts != null && base.hostsMode == ByeDpiProxyUIPreferences.HostsMode.Whitelist) {
+                    add("-H"); add(hosts); add("-An")
+                }
+                fun hostFilter() {
+                    if (hosts != null && base.hostsMode == ByeDpiProxyUIPreferences.HostsMode.Blacklist) {
+                        add("-H"); add(hosts)
+                    }
+                }
+                hostFilter()
+                shellSplit(profileArgs).forEach { argument ->
+                    add(argument)
+                    if (argument.startsWith("-A")) hostFilter()
+                }
+            }
+            return ByeDpiProxyCmdPreferences(
+                arrayOf("ciadpi") + globals + stages,
+                listenIp = base.ip,
+                listenPort = base.port,
+            )
         }
     }
 }

@@ -3,25 +3,31 @@
     <color name="black">#FF000000</color>
     <color name="white">#FFFFFFFF</color>
 
-    <!-- Shared monochrome direction with Zapret Control Center. Legacy names stay compatible. -->
-    <color name="zapret_mist">#F7F7F7</color>
+    <!-- Light palette. The dark one in values-night is the default look. -->
+    <color name="zapret_mist">#F3F3F1</color>
     <color name="zapret_porcelain">#FFFFFF</color>
-    <color name="zapret_ink">#171717</color>
-    <color name="zapret_muted">#626262</color>
-    <color name="zapret_line">#DDDDDD</color>
-    <color name="zapret_violet">#171717</color>
+    <color name="zapret_raised">#ECECEA</color>
+    <color name="zapret_ink">#111111</color>
+    <color name="zapret_muted">#5E5E5E</color>
+    <color name="zapret_faint">#9A9A9A</color>
+    <color name="zapret_line">#E4E4E1</color>
+    <color name="zapret_line_strong">#D2D2CE</color>
+    <color name="zapret_ok">#0E9A66</color>
+    <color name="zapret_warn">#B7791F</color>
+    <color name="zapret_danger">#D93A4C</color>
+    <!-- Legacy names kept for settings and update screens. -->
+    <color name="zapret_violet">#111111</color>
     <color name="zapret_violet_dark">#303030</color>
     <color name="zapret_violet_soft">#111111</color>
-    <!-- Brand mark shared with the Windows app icon. -->
-    <color name="zapret_mark_violet">#171717</color>
+    <color name="zapret_mark_violet">#111111</color>
     <color name="zapret_mark_ink">#F7F7F7</color>
     <color name="zapret_blue">#333333</color>
     <color name="zapret_rose">#777777</color>
     <color name="zapret_mint">#B8D7C7</color>
-    <color name="zapret_instrument">#F7F7F7</color>
-    <color name="zapret_instrument_surface">#ECECEC</color>
-    <color name="zapret_instrument_text">#171717</color>
-    <color name="zapret_instrument_muted">#626262</color>
-    <color name="dial_quiet">#DDDDDD</color>
-    <color name="dial_quiet_strong">#777777</color>
+    <color name="zapret_instrument">#F3F3F1</color>
+    <color name="zapret_instrument_surface">#ECECEA</color>
+    <color name="zapret_instrument_text">#111111</color>
+    <color name="zapret_instrument_muted">#5E5E5E</color>
+    <color name="dial_quiet">#DADAD6</color>
+    <color name="dial_quiet_strong">#9A9A9A</color>
 </resources>

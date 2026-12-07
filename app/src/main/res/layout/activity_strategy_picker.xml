@@ -2,120 +2,34 @@
 <LinearLayout xmlns:android="http://schemas.android.com/apk/res/android" xmlns:app="http://schemas.android.com/apk/res-auto"
     android:layout_width="match_parent" android:layout_height="match_parent" android:orientation="vertical"
     android:background="@color/zapret_mist">
+    <LinearLayout android:layout_width="match_parent" android:layout_height="64dp"
+        android:orientation="horizontal" android:gravity="center_vertical"
+        android:paddingStart="6dp" android:paddingEnd="16dp">
+        <ImageButton android:id="@+id/strategy_back"
+            android:layout_width="48dp" android:layout_height="48dp" android:padding="12dp"
+            android:src="@drawable/ic_arrow_back" android:scaleType="fitCenter"
+            android:background="?attr/selectableItemBackgroundBorderless"
+            android:contentDescription="@string/action_back" app:tint="@color/zapret_ink" />
+        <TextView android:layout_width="0dp" android:layout_height="wrap_content" android:layout_weight="1"
+            android:layout_marginStart="4dp" android:text="@string/strategy_picker_title"
+            android:textColor="@color/zapret_ink" android:textSize="20sp" android:fontFamily="sans-serif-medium" />
+    </LinearLayout>
     <androidx.core.widget.NestedScrollView android:layout_width="match_parent" android:layout_height="0dp"
-        android:layout_weight="1" android:clipToPadding="false">
+        android:layout_weight="1" android:clipToPadding="false" android:overScrollMode="never">
         <LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content"
-            android:orientation="vertical" android:padding="20dp">
-            <com.google.android.material.card.MaterialCardView android:id="@+id/strategy_auto_card"
-                android:layout_width="match_parent" android:layout_height="wrap_content" android:layout_marginBottom="8dp"
-                android:clickable="true" android:focusable="true"
-                app:cardBackgroundColor="@color/zapret_porcelain" app:cardCornerRadius="8dp"
-                app:cardElevation="0dp" app:strokeColor="@color/zapret_line" app:strokeWidth="1dp">
-                <LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content"
-                    android:orientation="vertical" android:padding="16dp" android:importantForAccessibility="noHideDescendants">
-                    <TextView android:layout_width="match_parent" android:layout_height="wrap_content"
-                        android:text="@string/strategy_auto" android:textSize="16sp" android:fontFamily="sans-serif-medium"
-                        android:textColor="@color/zapret_ink" />
-                    <TextView android:layout_width="match_parent" android:layout_height="wrap_content"
-                        android:layout_marginTop="5dp" android:text="@string/strategy_auto_description" android:textSize="12sp"
-                        android:textColor="@color/zapret_muted" android:lineSpacingExtra="3dp" />
-                </LinearLayout>
-            </com.google.android.material.card.MaterialCardView>
-            <com.google.android.material.card.MaterialCardView android:id="@+id/strategy_balanced_card"
-                android:layout_width="match_parent" android:layout_height="wrap_content" android:layout_marginBottom="8dp"
-                android:clickable="true" android:focusable="true"
-                app:cardBackgroundColor="@color/zapret_porcelain" app:cardCornerRadius="8dp"
-                app:cardElevation="0dp" app:strokeColor="@color/zapret_line" app:strokeWidth="1dp">
-                <LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content"
-                    android:orientation="vertical" android:padding="16dp" android:importantForAccessibility="noHideDescendants">
-                    <TextView android:layout_width="match_parent" android:layout_height="wrap_content"
-                        android:text="@string/strategy_balanced" android:textSize="16sp" android:fontFamily="sans-serif-medium"
-                        android:textColor="@color/zapret_ink" />
-                    <TextView android:layout_width="match_parent" android:layout_height="wrap_content"
-                        android:layout_marginTop="5dp" android:text="@string/strategy_balanced_description" android:textSize="12sp"
-                        android:textColor="@color/zapret_muted" android:lineSpacingExtra="3dp" />
-                </LinearLayout>
-            </com.google.android.material.card.MaterialCardView>
-            <com.google.android.material.card.MaterialCardView android:id="@+id/strategy_split_card"
-                android:layout_width="match_parent" android:layout_height="wrap_content" android:layout_marginBottom="8dp"
-                android:clickable="true" android:focusable="true"
-                app:cardBackgroundColor="@color/zapret_porcelain" app:cardCornerRadius="8dp"
-                app:cardElevation="0dp" app:strokeColor="@color/zapret_line" app:strokeWidth="1dp">
-                <LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content"
-                    android:orientation="vertical" android:padding="16dp" android:importantForAccessibility="noHideDescendants">
-                    <TextView android:layout_width="match_parent" android:layout_height="wrap_content"
-                        android:text="@string/strategy_split" android:textSize="16sp" android:fontFamily="sans-serif-medium"
-                        android:textColor="@color/zapret_ink" />
-                    <TextView android:layout_width="match_parent" android:layout_height="wrap_content"
-                        android:layout_marginTop="5dp" android:text="@string/strategy_split_description" android:textSize="12sp"
-                        android:textColor="@color/zapret_muted" android:lineSpacingExtra="3dp" />
-                </LinearLayout>
-            </com.google.android.material.card.MaterialCardView>
-            <com.google.android.material.card.MaterialCardView android:id="@+id/strategy_tls_card"
-                android:layout_width="match_parent" android:layout_height="wrap_content" android:layout_marginBottom="8dp"
-                android:clickable="true" android:focusable="true"
-                app:cardBackgroundColor="@color/zapret_porcelain" app:cardCornerRadius="8dp"
-                app:cardElevation="0dp" app:strokeColor="@color/zapret_line" app:strokeWidth="1dp">
-                <LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content"
-                    android:orientation="vertical" android:padding="16dp" android:importantForAccessibility="noHideDescendants">
-                    <TextView android:layout_width="match_parent" android:layout_height="wrap_content"
-                        android:text="@string/strategy_tls" android:textSize="16sp" android:fontFamily="sans-serif-medium"
-                        android:textColor="@color/zapret_ink" />
-                    <TextView android:layout_width="match_parent" android:layout_height="wrap_content"
-                        android:layout_marginTop="5dp" android:text="@string/strategy_tls_description" android:textSize="12sp"
-                        android:textColor="@color/zapret_muted" android:lineSpacingExtra="3dp" />
-                </LinearLayout>
-            </com.google.android.material.card.MaterialCardView>
-            <com.google.android.material.card.MaterialCardView android:id="@+id/strategy_messaging_card"
-                android:layout_width="match_parent" android:layout_height="wrap_content" android:layout_marginBottom="8dp"
-                android:clickable="true" android:focusable="true"
-                app:cardBackgroundColor="@color/zapret_porcelain" app:cardCornerRadius="8dp"
-                app:cardElevation="0dp" app:strokeColor="@color/zapret_line" app:strokeWidth="1dp">
-                <LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content"
-                    android:orientation="vertical" android:padding="16dp" android:importantForAccessibility="noHideDescendants">
-                    <TextView android:layout_width="match_parent" android:layout_height="wrap_content"
-                        android:text="@string/strategy_messaging" android:textSize="16sp" android:fontFamily="sans-serif-medium"
-                        android:textColor="@color/zapret_ink" />
-                    <TextView android:layout_width="match_parent" android:layout_height="wrap_content"
-                        android:layout_marginTop="5dp" android:text="@string/strategy_messaging_description" android:textSize="12sp"
-                        android:textColor="@color/zapret_muted" android:lineSpacingExtra="3dp" />
-                </LinearLayout>
-            </com.google.android.material.card.MaterialCardView>
-            <com.google.android.material.card.MaterialCardView android:id="@+id/strategy_games_card"
-                android:layout_width="match_parent" android:layout_height="wrap_content" android:layout_marginBottom="8dp"
-                android:clickable="true" android:focusable="true"
-                app:cardBackgroundColor="@color/zapret_porcelain" app:cardCornerRadius="8dp"
-                app:cardElevation="0dp" app:strokeColor="@color/zapret_line" app:strokeWidth="1dp">
-                <LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content"
-                    android:orientation="vertical" android:padding="16dp" android:importantForAccessibility="noHideDescendants">
-                    <TextView android:layout_width="match_parent" android:layout_height="wrap_content"
-                        android:text="@string/strategy_games" android:textSize="16sp" android:fontFamily="sans-serif-medium"
-                        android:textColor="@color/zapret_ink" />
-                    <TextView android:layout_width="match_parent" android:layout_height="wrap_content"
-                        android:layout_marginTop="5dp" android:text="@string/strategy_games_description" android:textSize="12sp"
-                        android:textColor="@color/zapret_muted" android:lineSpacingExtra="3dp" />
-                </LinearLayout>
-            </com.google.android.material.card.MaterialCardView>
-            <com.google.android.material.card.MaterialCardView android:id="@+id/strategy_strong_card"
-                android:layout_width="match_parent" android:layout_height="wrap_content" android:layout_marginBottom="8dp"
-                android:clickable="true" android:focusable="true"
-                app:cardBackgroundColor="@color/zapret_porcelain" app:cardCornerRadius="8dp"
-                app:cardElevation="0dp" app:strokeColor="@color/zapret_line" app:strokeWidth="1dp">
-                <LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content"
-                    android:orientation="vertical" android:padding="16dp" android:importantForAccessibility="noHideDescendants">
-                    <TextView android:layout_width="match_parent" android:layout_height="wrap_content"
-                        android:text="@string/strategy_strong" android:textSize="16sp" android:fontFamily="sans-serif-medium"
-                        android:textColor="@color/zapret_ink" />
-                    <TextView android:layout_width="match_parent" android:layout_height="wrap_content"
-                        android:layout_marginTop="5dp" android:text="@string/strategy_strong_description" android:textSize="12sp"
-                        android:textColor="@color/zapret_muted" android:lineSpacingExtra="3dp" />
-                </LinearLayout>
-            </com.google.android.material.card.MaterialCardView>
+            android:orientation="vertical" android:paddingStart="16dp" android:paddingEnd="16dp"
+            android:paddingBottom="16dp">
+            <TextView android:layout_width="match_parent" android:layout_height="wrap_content"
+                android:layout_marginBottom="14dp" android:paddingStart="4dp" android:paddingEnd="4dp"
+                android:text="@string/strategy_picker_subtitle" android:textColor="@color/zapret_muted"
+                android:textSize="13sp" android:lineSpacingExtra="3dp" />
+            <LinearLayout android:id="@+id/strategy_list" android:layout_width="match_parent"
+                android:layout_height="wrap_content" android:orientation="vertical" />
         </LinearLayout>
     </androidx.core.widget.NestedScrollView>
+    <View android:layout_width="match_parent" android:layout_height="1dp" android:background="@color/zapret_line" />
     <com.google.android.material.button.MaterialButton android:id="@+id/strategy_apply_button"
-        android:layout_width="match_parent" android:layout_height="56dp" android:layout_marginStart="20dp"
-        android:layout_marginEnd="20dp" android:layout_marginBottom="16dp" android:text="@string/strategy_apply"
-        android:textAllCaps="false" android:textColor="@color/zapret_mist"
-        app:backgroundTint="@color/zapret_violet" app:cornerRadius="8dp" />
+        style="@style/Widget.Zapret.PrimaryButton"
+        android:layout_width="match_parent" android:layout_height="56dp"
+        android:layout_margin="16dp" android:text="@string/strategy_apply" />
 </LinearLayout>
