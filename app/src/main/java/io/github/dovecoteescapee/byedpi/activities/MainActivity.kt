@@ -284,6 +284,7 @@ class MainActivity : AppCompatActivity() {
 
         binding = ActivityMainBinding.inflate(layoutInflater)
         setContentView(binding.root)
+        adaptCompactTelegramLayout()
         binding.brandVersion.text = getString(R.string.brand_version, BuildConfig.VERSION_NAME)
         accent = ZapretAccent.current(this)
         setupAccentSwatches()
@@ -582,6 +583,22 @@ class MainActivity : AppCompatActivity() {
     private val accentColor: Int
         get() = accent.color(this)
     private var dotPulse: android.animation.Animator? = null
+
+    private fun adaptCompactTelegramLayout() {
+        val config = resources.configuration
+        if (config.screenWidthDp > 360 && config.fontScale < 1.2f) return
+        // Keep the title and state readable instead of squeezing them between
+        // two fixed-width actions. The same button remains one tap away.
+        val action = binding.telegramSetupButton
+        val labels = binding.telegramProxyStatus.parent as android.widget.LinearLayout
+        (action.parent as android.view.ViewGroup).removeView(action)
+        labels.addView(action, android.widget.LinearLayout.LayoutParams(
+            android.view.ViewGroup.LayoutParams.WRAP_CONTENT, dp(48f).toInt(),
+        ).apply { gravity = android.view.Gravity.START })
+        val toggleParams = binding.telegramSwitch.layoutParams as android.widget.LinearLayout.LayoutParams
+        toggleParams.gravity = android.view.Gravity.TOP
+        binding.telegramSwitch.layoutParams = toggleParams
+    }
 
     private fun setupAccentSwatches() {
         val container = binding.accentSwatches
